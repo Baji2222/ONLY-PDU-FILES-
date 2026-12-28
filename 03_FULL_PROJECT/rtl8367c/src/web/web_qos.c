@@ -634,6 +634,10 @@ int32 get_rtc(struct http_request_s *pReq)
     "    const t0=Date.now(),r=await fetch('/get_rtc_time',{cache:'no-store'}),t1=Date.now();"
     "    if(!r.ok)throw 0;"
     "    const j=await r.json();"
+		"    if(j.E1!==undefined&&!j.ON){"
+"      j.ON=[0,0,0,0,0,0,0,0];j.OFF=[0,0,0,0,0,0,0,0];"
+"      for(let k=1;k<=3;k++)if(j['E'+k]==1)(j['S'+k]?j.ON:j.OFF)[j['O'+k]-1]=1+j['A'+k+'H']*60+j['A'+k+'M'];"
+"    }"
     "    if(j.H===undefined||j.S===undefined||!okArr(j.ON)||!okArr(j.OFF))throw 0;"
     "    if(j.H>23||j.M>59||j.S>59||j.D<1||j.D>31||j.MO<1||j.MO>12)throw 0;"
     "    let age=(j.AGE===undefined)?0:j.AGE;"
@@ -657,72 +661,65 @@ int32 get_rtc(struct http_request_s *pReq)
     return SUCCESS;
 }
 
-
-
-
-
 int32 set_rtc_time_date(struct http_request_s *pReq)
 {
     WEB_BEGIN(pReq);
     WEB_STATUS(pReq, HTTP_STATUS_OK);
     WEB_HEADER(pReq, "Content-Type: text/html");
 
-    WEB_PRINTF(pReq, "<html><head><meta name=viewport content=\"width=device-width,initial-scale=1\">");
-    WEB_PRINTF(pReq, "<title>Set RTC Time & Date</title>");
-    
-    WEB_PRINTF(pReq, "<style>");
-    WEB_PRINTF(pReq, "body{font-family:Arial,sans-serif;background:#f0f2f5;margin:0;min-height:100vh;display:flex;justify-content:center;align-items:center;padding:20px;box-sizing:border-box;}");
-    
-    /* Container styled identically to the Alarm page */
-    WEB_PRINTF(pReq, ".container{background:#fff;border-radius:12px;padding:32px;width:100%%;max-width:480px;box-shadow:0 4px 20px rgba(0,0,0,.1);}");
-    WEB_PRINTF(pReq, "h1{font-size:20px;margin:0 0 24px;padding-bottom:12px;border-bottom:3px solid #0f1a2b;text-transform:uppercase;letter-spacing:1px;color:#1c1f23;}");
-    
-    WEB_PRINTF(pReq, ".box{border:1px solid #e5e7eb;border-radius:8px;padding:24px;}");
-    WEB_PRINTF(pReq, "label{display:block;font-size:12px;font-weight:600;color:#6b7280;margin:12px 0 6px;}");
-    
-    WEB_PRINTF(pReq, "input{width:100%%;padding:12px;border:1px solid #d1d5db;border-radius:6px;font-size:14px;box-sizing:border-box;outline:none;}");
-    WEB_PRINTF(pReq, "input:focus{border-color:#00d4ff;box-shadow:0 0 0 2px rgba(0,212,255,0.2);}");
-    
-    /* Changed button to Blue/Teal theme */
-    WEB_PRINTF(pReq, "button{width:100%%;margin-top:24px;padding:14px;background:#0f1a2b;color:#fff;border:0;border-radius:6px;font-size:15px;font-weight:700;cursor:pointer;transition:background 0.2s;}");
-    WEB_PRINTF(pReq, "button:hover{background:#1a2f44;}");
-    
-    WEB_PRINTF(pReq, ".msg{margin-top:16px;font-size:14px;font-weight:600;text-align:center;min-height:20px;}");
-    WEB_PRINTF(pReq, "</style></head><body>");
+    WEB_PUTS(pReq,
+    "<html><head><meta name=viewport content=\"width=device-width,initial-scale=1\">"
+    "<title>Set RTC Time & Date</title><style>"
+    "body{font-family:Arial,sans-serif;background:#f0f2f5;margin:0;min-height:100vh;display:flex;justify-content:center;align-items:center;padding:20px;box-sizing:border-box;}"
+    ".container{background:#fff;border-radius:12px;padding:32px;width:100%;max-width:480px;box-shadow:0 4px 20px rgba(0,0,0,.1);}"
+    "h1{font-size:20px;margin:0 0 24px;padding-bottom:12px;border-bottom:3px solid #0f1a2b;text-transform:uppercase;letter-spacing:1px;color:#1c1f23;}"
+    ".box{border:1px solid #e5e7eb;border-radius:8px;padding:24px;text-align:center}"
+    ".sub{font-size:12px;color:#6b7280;text-transform:uppercase;letter-spacing:.5px}"
+    ".pc{font-size:24px;font-weight:700;color:#0f1a2b;margin:8px 0 4px}"
+    "button{width:100%;margin-top:24px;padding:14px;background:#0f1a2b;color:#fff;border:0;border-radius:6px;font-size:15px;font-weight:700;cursor:pointer}"
+    "button:hover{background:#1a2f44}button:disabled{opacity:.5;cursor:default}"
+    ".msg{margin-top:16px;font-size:14px;font-weight:600;min-height:20px}"
+    "</style></head><body><div class=container><h1>RTC Time & Date</h1><div class=box>"
+    "<div class=sub>PC time (sent to the PDU)</div><div class=pc id=pc>--</div>"
+    "<button type=button id=b onclick=\"syncNow()\">Sync Now</button>"
+    "<div class=msg id=m></div></div></div><script>");
 
-    WEB_PRINTF(pReq, "<div class=container><h1>Set RTC Time & Date</h1><div class=box>");
+    WEB_PUTS(pReq,
+    "function G(i){return document.getElementById(i)}"
+    "function p2(n){return (n<10?'0':'')+n}"
+    "function sec(h,m,s){return h*3600+m*60+s}"
+    "function msg(s,c){var m=G('m');m.textContent=s;m.style.color=c}"
+    "function tick(){var t=new Date();G('pc').textContent=p2(t.getHours())+':'+p2(t.getMinutes())+':'+p2(t.getSeconds())+'  '+p2(t.getDate())+'/'+p2(t.getMonth()+1)+'/'+t.getFullYear()}"
+    "function nap(ms){return new Promise(function(f){setTimeout(f,ms)})}"
 
-    WEB_PRINTF(pReq, "<label>Hour (0-23)</label><input id=h type=number min=0 max=23 value=0>");
-    WEB_PRINTF(pReq, "<label>Minute (0-59)</label><input id=mi type=number min=0 max=59 value=0>");
-    WEB_PRINTF(pReq, "<label>Second (0-59)</label><input id=s type=number min=0 max=59 value=0>");
-    WEB_PRINTF(pReq, "<label>Day (1-31)</label><input id=d type=number min=1 max=31 value=1>");
-    WEB_PRINTF(pReq, "<label>Month (1-12)</label><input id=mo type=number min=1 max=12 value=1>");
-    WEB_PRINTF(pReq, "<label>Year</label><input id=y type=number min=2020 max=2099 value=2026>");
-    
-    WEB_PRINTF(pReq, "<button type=button onclick=\"f()\">Apply Time & Date</button>");
-    WEB_PRINTF(pReq, "<div class=msg id=m></div>");
-
-    WEB_PRINTF(pReq, "</div></div><script>");
-
-    WEB_PRINTF(pReq, "async function f(){");
-    WEB_PRINTF(pReq, "var m=document.getElementById('m');");
-    WEB_PRINTF(pReq, "var h=document.getElementById('h').value;");
-    WEB_PRINTF(pReq, "var mi=document.getElementById('mi').value;");
-    WEB_PRINTF(pReq, "var s=document.getElementById('s').value;");
-    WEB_PRINTF(pReq, "var d=document.getElementById('d').value;");
-    WEB_PRINTF(pReq, "var mo=document.getElementById('mo').value;");
-    WEB_PRINTF(pReq, "var y=document.getElementById('y').value;");
-    
-    WEB_PRINTF(pReq, "var u='/set_rtc_time?H='+h+'&M='+mi+'&S='+s+'&D='+d+'&MO='+mo+'&Y='+y;");
-    
-    WEB_PRINTF(pReq, "try{");
-    WEB_PRINTF(pReq, "const r=await fetch(u,{cache:'no-store'});");
-    WEB_PRINTF(pReq, "m.textContent=r.ok?'Time & Date Updated':'Failed ('+r.status+')';");
-    WEB_PRINTF(pReq, "m.style.color=r.ok?'#0f1a2b':'#e03131';");
-    WEB_PRINTF(pReq, "}catch(e){m.textContent='Error: '+e;m.style.color='#e03131';}");
-    WEB_PRINTF(pReq, "}");
-    
-    WEB_PRINTF(pReq, "</script></body></html>");
+    "async function syncNow(){"
+    "var t=new Date(),Y=t.getFullYear(),H=t.getHours(),M=t.getMinutes(),S=t.getSeconds(),D=t.getDate(),MO=t.getMonth()+1,t0=Date.now(),ok=false,k;"
+    "if(!(Y>=2026&&Y<=2099)){msg('PC time looks wrong (year '+Y+'). Nothing sent.','#e03131');return}"
+    "G('b').disabled=true;msg('Sending...','#6b7280');"
+    "try{"
+    "var r=await fetch('/set_rtc_time?H='+H+'&M='+M+'&S='+S+'&D='+D+'&MO='+MO+'&Y='+Y,{cache:'no-store'});"
+    "if(!r.ok)throw 'HTTP '+r.status;"
+    "var j=await r.json();"
+    "if(j.STATUS!=='OK')throw 'PDU rejected the time';"
+    "msg('Sent. Waiting for the RTC to confirm...','#6b7280');"
+    "for(k=0;k<8&&!ok;k++){"
+    "await nap(1500);"
+    "try{"
+    "var q=await fetch('/get_rtc_time',{cache:'no-store'});"
+    "if(!q.ok)continue;"
+    "var x=await q.json();"
+    "if(x.H===undefined||x.D!==D||x.MO!==MO)continue;"
+    "var want=sec(H,M,S)+Math.floor((Date.now()-t0)/1000),got=sec(x.H,x.M,x.S)+(x.AGE||0),d=Math.abs(want-got)%86400;"
+    "if(Math.min(d,86400-d)<=5)ok=true;"
+    "}catch(e){}"
+    "}"
+    "if(ok)msg('Time & date set and confirmed by the RTC.','#2b8a3e');"
+    "else msg('Not confirmed. The RTC did not show the new time. Try again.','#e03131');"
+    "}catch(e){msg('Failed: '+e,'#e03131')}"
+    "G('b').disabled=false;"
+    "}"
+    "tick();setInterval(tick,1000);syncNow();"
+    "</script></body></html>");
 
     WEB_END(pReq);
     return SUCCESS;

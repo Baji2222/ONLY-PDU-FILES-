@@ -629,7 +629,7 @@ int32 set_port_handler(struct http_request_s *pReq)
     int state = -1, counts = 0,i=0;
     int port_num = -1;
     char *path = NULL;
-    char state_str[8] = {0};
+    char state_str[8];
     char *qmark = NULL;
     int retry_count = 0;
     int max_retries = 50; // 50 * 10ms = 500ms timeout

@@ -586,6 +586,10 @@ int32 get_pdu(struct http_request_s *pReq)
         ".sch-d{font-size:11px;font-weight:600;color:var(--txtdim);margin-left:6px}"
         ".sch-nl{color:var(--txtdim)!important;font-weight:400!important;font-size:14px!important}"
         ".sch-wr{color:#c2410c!important;font-size:13px!important;font-weight:700!important;white-space:normal;line-height:1.4}"
+        ".lim-bar{margin:0 0 14px;padding:10px 14px;border-radius:8px;background:#e3f2fd;color:#0d47a1;font-size:13px;font-weight:700}"
+        ".lim-bar.bad{background:#fdecec;color:#b02525}"
+        ".ov-lim{font-size:11px;font-weight:600;color:#6b7280;margin:-6px 0 10px}"
+        ".thr-room{font-size:11px;font-weight:600;color:#0d47a1;margin-top:6px}"
         "</style></head>\n");
 
     /* ===== JavaScript ===== */
@@ -597,7 +601,8 @@ int32 get_pdu(struct http_request_s *pReq)
         "async function getPduData(){if(busy||inflight)return;inflight=1;try{let r=await fetch('/get_pdu_status',{cache:'no-store'});"
         "if(!r.ok)throw new Error(r.status);let d=await r.json(),v=d.v||d.V||0,e=document.getElementById('voltageDisplay');"
         "if(e)e.textContent=v.toFixed(1)+'V';lastV=v;lastOk=Date.now();let p=d.p||d.P||[0,0,0,0,0,0,0,0],i=d.i||d.I||[d.I1||0,d.I2||0,d.I3||0,d.I4||0,d.I5||0,d.I6||0,d.I7||0,d.I8||0],t=0;"
-        "for(let n=0;n<8;n++){let c=i[n]?i[n]/100:0;t+=c;applyPortState(n+1,p[n]||0,c)}let cl=document.getElementById('currentDisplay');"
+				"for(let n=0;n<8;n++){let c=i[n]?i[n]/100:0;t+=c;applyPortState(n+1,p[n]||0,c)}let cl=document.getElementById('currentDisplay');"
+        "showTrips(d.T||0);"
         "if(cl){let w=Math.min(v*t,9999.99);cl.textContent=w.toFixed(2).padStart(5,'0')+' W'}"
         "if(!ready){ready=true;setCtl(true)}}catch(x){console.error('PDU:',x)}finally{inflight=0}}"
         "function editPortName(port){let el=document.getElementById('port-name-'+port),eb=document.getElementById('name-edit-'+port),sb=document.getElementById('name-save-'+port);"
@@ -614,6 +619,11 @@ int32 get_pdu(struct http_request_s *pReq)
         "if(busy||!fetchFlag||held()){t='Paused';c='upd-wait';pz=Date.now()}else if(!lastOk){t='Waiting...';c='upd-wait'}"
         "else{let a=Math.floor((Date.now()-Math.max(lastOk,pz))/1000);if(a>15){t='No data '+a+' s';c='upd-bad'}else t=a+' s ago'}"
         "u.textContent=t;u.className=c}"
+				"function showTrips(t){for(let n=1;n<=8;n++){let x=(t>>(n-1))&1,b=document.getElementById('rst-btn-'+n),m=document.getElementById('relay-msg-'+n),s=document.getElementById('ov-state-'+n),o=document.getElementById('ov-tile-'+n);if(b)b.disabled=!x;if(!m)continue;"
+"if(x){m.className='thr-msg err';m.dataset.trip=1;m.textContent='Your port '+n+' is OFF due to overload. Change the load, then press Reset.';if(s)s.textContent='OFF - Overload';if(o)o.classList.add('over')}else if(m.dataset.trip){delete m.dataset.trip;m.textContent=''}}}"
+"async function rstPort(n){if(busy||uiLock)return;let b=document.getElementById('rst-btn-'+n),m=document.getElementById('relay-msg-'+n);if(b)b.disabled=true;fetchFlag=false;"
+"try{await fetch('/set_port'+n+'?state=1',{cache:'no-store'});if(m){delete m.dataset.trip;m.textContent='Turning on...'}await sleep(3000)}catch(e){}"
+"fetchFlag=true;await getPduData();if(m&&m.textContent==='Turning on...')m.textContent=''}"
         "function applyPortState(n,st,cur){let s=document.getElementById(`socket-${n}`),sS=document.getElementById(`port-status-${n}`),"
         "it=document.getElementById(`port-item-${n}`),rO=document.getElementById(`radio-on-${n}`),rF=document.getElementById(`radio-off-${n}`),"
         "b=document.getElementById(`apply-btn-${n}`),cd=document.getElementById(`current-display-${n}`);if(!s)return;"
@@ -632,6 +642,7 @@ int32 get_pdu(struct http_request_s *pReq)
         "it=document.getElementById(`port-item-${n}`),rO=document.getElementById(`radio-on-${n}`);"
         "if(!s||!b||b.disabled)return;clearTimeout(rT[n]);let rm=document.getElementById('relay-msg-'+n);if(rm)rm.textContent='';"
         "let ns=(rO&&rO.checked)?1:0,cv=(s.dataset.state==='on')?1:0;"
+        "if(ns===1&&cv===0&&mxOf(n)<=0){radioRevert(n);let q=document.getElementById('relay-msg-'+n);if(q){q.className='thr-msg err';q.textContent='Set a Max limit (Threshold) first'}return}"
         "if(ns===cv){release('r'+n);b.textContent='Already Set';let sc=ns===1?'on-state':'off-state';"
         "setTimeout(()=>{b.textContent='Apply';b.className='port-apply '+sc},10000);return}"
         "hold('r'+n);let as=Date.now(),ok=true;fetchFlag=false;if(it)it.classList.add('pending');b.disabled=true;"
@@ -660,7 +671,7 @@ int32 get_pdu(struct http_request_s *pReq)
         "function thrTouch(n){hold('t'+n);clearTimeout(tT[n]);tT[n]=setTimeout(function(){thrCancel(n)},10000);holdUart()}"
         "function thrCancel(n){let a=document.getElementById('thr-min-'+n),z=document.getElementById('thr-max-'+n),m=document.getElementById('thr-msg-'+n);"
         "clearTimeout(tT[n]);if(a&&!a.disabled){if(thrOrig[n]){a.value=thrOrig[n][0];if(z)z.value=thrOrig[n][1]}thrLock(n,true);if(m){m.className='thr-msg';m.textContent='Edit cancelled'}}"
-        "release('t'+n);unlockAll();freeUart()}\n");
+        "release('t'+n);unlockAll();limUpd();freeUart()}\n");
     /* threshold helpers: lock/unlock, UNSAVED badges, [BUSY] begin/end, command + wait for the MCU reply.
        thrCmd: ONE send, then poll every 300 ms; returns the reply text as soon as it holds the wanted
        word, FAIL, ERR or TIMEOUT. No automatic resend (a second SET confused MCU1). Returns '' when
@@ -714,6 +725,7 @@ int32 get_pdu(struct http_request_s *pReq)
     WEB_PUTS(pReq, "async function applyThr(n){let a=document.getElementById('thr-min-'+n),z=document.getElementById('thr-max-'+n),b=document.getElementById('thr-btn-'+n),m=document.getElementById('thr-msg-'+n),f=document.getElementById('thr-flag-'+n),e=document.getElementById('thr-edit-'+n);"
         "if(!a||!z||!b||!m||b.disabled||busy)return;let lo=Math.round(parseFloat(a.value)),hi=Math.round(parseFloat(z.value));"
         "if(isNaN(lo)||isNaN(hi)||lo<0||hi>3000||lo>=hi){m.className='thr-msg err';m.textContent='MIN must be below MAX (0 - 3000 W)';thrTouch(n);return}"
+        "let rm=roomFor(n);if(hi>PORT_LIM||hi>rm){m.className='thr-msg err';m.textContent=(hi>PORT_LIM)?('MAX cannot be above '+PORT_LIM+' W per outlet'):('Only '+rm+' W left on the PDU. Set '+rm+' W or less');thrTouch(n);return}"
         "clearTimeout(tT[n]);a.disabled=true;z.disabled=true;b.disabled=true;if(e)e.disabled=true;b.textContent='Waiting...';m.className='thr-msg';lastThr='';"
         "await thrBegin();"
         "let T0=Date.now(),fin=false,t1='',t2='',r=null,sec=function(){return ((Date.now()-T0)/1000).toFixed(1)};"
@@ -727,7 +739,7 @@ int32 get_pdu(struct http_request_s *pReq)
         "let good=(t1.indexOf('PENDING')>=0&&t2.indexOf('SAVE OK')>=0);"
         "if(!good){m.textContent='Checking MCU1...';r=await readThr1(n,Math.min(1000,Math.max(600,5000-(Date.now()-T0))));good=thrSame(r,lo,hi)&&!r.U}"
         "if(!good){m.className='thr-msg err';m.textContent='Not confirmed by MCU1 after '+sec()+' s - press Apply again';thrLock(n,false);thrTouch(n);return}"
-        "fin=true;thrFlags(0);thrLock(n,true);dis('thr-edit-'+n,true);release('t'+n);"
+        "fin=true;thrFlags(0);thrLock(n,true);limUpd();dis('thr-edit-'+n,true);release('t'+n);"
         "m.className='thr-msg';m.textContent='Applied and saved ('+sec()+' s)';"
         "await sleep(1000);let fk=await thrStore(n,lo,hi);"
         "if(!fk){m.className='thr-msg err';m.textContent='Saved in MCU1, flash copy failed'}"
@@ -761,16 +773,17 @@ int32 get_pdu(struct http_request_s *pReq)
         "for(let q=0;q<got.length;q++){let ok=await thrStore(got[q][0],got[q][1],got[q][2]);if(!ok)bad.push(got[q][0]);await sleep(300)}"
         "if(msg){if(dmg.length||bad.length){msg.className='thr-msg err';msg.textContent=(dmg.length?('Outlet '+dmg.join(',')+': not stored (no value in MCU1 or damaged reply). '):'')+(bad.length?('Outlet '+bad.join(',')+': flash write failed'):'')}else{msg.textContent='Synced and saved to flash'}}}"
         "catch(e){if(msg){msg.className='thr-msg err';msg.textContent='Sync failed: '+e.message}}"
-        "finally{if(t)t.textContent='Sync from MCU1';thrEnd();unlockAll();freeUart()}}\n");
+        "finally{if(t)t.textContent='Sync from MCU1';thrEnd();unlockAll();limUpd();freeUart()}}\n");
     /* Outlet Apply / All ON / All OFF are enabled as soon as the first status line is in
        (or after the first polls at the latest). */
     WEB_PUTS(pReq, "function setCtl(on){if(on&&uiLock)return;let a=document.getElementById('all-on-btn'),f=document.getElementById('all-off-btn');"
         "if(a)a.disabled=!on;if(f)f.disabled=!on;for(let n=1;n<=8;n++){let b=document.getElementById('apply-btn-'+n);if(b)b.disabled=!on}}"
         "async function bootStatus(){try{if(window.schedBoot)await window.schedBoot()}catch(e){}for(let i=0;i<8&&fetchFlag&&!held();i++){await getPduData();await sleep(400)}setCtl(true);startTimer()}"
-        "document.addEventListener('DOMContentLoaded',function(){bootStatus();setInterval(updTick,1000)});\n");
+        "document.addEventListener('DOMContentLoaded',function(){bootStatus();limUpd();setInterval(updTick,1000)});\n");
     /* [ALL] ALL ON / ALL OFF: send the command, then refresh the status a few times
        (ALL ON takes about 7 s because MCU1 switches the relays on one by one) */
-    WEB_PUTS(pReq, "async function allSet(on){setCtl(false);fetchFlag=false;"
+    WEB_PUTS(pReq, "async function allSet(on){if(on){let nl=[];for(let k=1;k<=8;k++)if(mxOf(k)<=0)nl.push(k);if(nl.length){alert('Set a Max limit first on outlet '+nl.join(', '));return}}"
+        "setCtl(false);fetchFlag=false;"
         "for(let n=1;n<=8;n++){clearTimeout(rT[n]);release('r'+n);let rm=document.getElementById('relay-msg-'+n);if(rm)rm.textContent=''}"
         "try{await fetch(on?'/set_all_on':'/set_all_off',{cache:'no-store'})}catch(e){console.error('all:',e)}"
         "let n=on?9:3;for(let i=0;i<n;i++){await new Promise(r=>setTimeout(r,3000));await getPduData()}"
@@ -781,7 +794,7 @@ int32 get_pdu(struct http_request_s *pReq)
         "let o=document.getElementById('ov'),d=document.getElementById('det'),t=document.getElementById('det-title');"
         "if(!o||!d)return;o.style.display='none';d.style.display='block';"
         "for(let k=1;k<=8;k++){let c=document.getElementById('port-item-'+k);if(c)c.style.display=(k===n)?'':'none'}"
-        "if(t)t.textContent='Outlet '+n;curOut=n;schedLoad(n);window.scrollTo(0,0)}"
+        "if(t)t.textContent='Outlet '+n;curOut=n;schedBtn(n);window.scrollTo(0,0)}"
         "function showOverview(){if(busy)return;"
         "for(let k=1;k<=8;k++){if(holds['n'+k])nameCancel(k);if(holds['r'+k]){clearTimeout(rT[k]);radioRevert(k)}if(holds['t'+k])thrCancel(k)}"
         "let o=document.getElementById('ov'),d=document.getElementById('det');"
@@ -794,17 +807,33 @@ int32 get_pdu(struct http_request_s *pReq)
         "function p2s(n){return (n<10?'0':'')+n}"
         "function tms(v){let x=v-1;return p2s(Math.floor(x/60))+':'+p2s(x%60)}"
         "function okA(a){if(!a||a.length!=8)return false;for(let i=0;i<8;i++)if(!(a[i]>=0&&a[i]<=1440))return false;return true}"
+				"function schedBtn(n){let d=document.getElementById('sch-'+n);if(d)d.innerHTML='<button type=button class=name-btn onclick=schedLoad('+n+')>Load schedule</button>'}"
         "async function schedLoad(n){let d=document.getElementById('sch-'+n),j=null,k,h,on,off;if(!d)return;"
         "clearTimeout(schedT);hold('s');"
         "for(k=0;k<6&&!j;k++){try{let r=await fetch('/get_rtc_time',{cache:'no-store'});if(r.ok){let o=await r.json();if(okA(o.ON)&&okA(o.OFF))j=o}}catch(e){}if(!j)await sleep(700)}"
         "release('s');if(!busy)getPduData();if(curOut!==n)return;"
-        "if(!j){d.innerHTML='<div class=sch-nl>Schedule not available</div>'}"
+        "if(!j){d.innerHTML='<div class=sch-nl>Schedule not available</div><button type=button class=name-btn onclick=schedLoad('+n+')>Retry</button>'}"
         "else if(!(j.D>=1&&j.MO>=1&&j.Y>=2020)){d.innerHTML='<div class=sch-wr>RTC time is not set. Set it first in RTC Set Time and Date, then open this page again.</div>'}"
         "else{on=j.ON[n-1];off=j.OFF[n-1];"
         "h=(on>0)?'<div class=sch-on>ON &nbsp;'+tms(on)+'<span class=sch-d>every day</span></div>':'<div class=sch-nl>ON &nbsp;not set</div>';"
         "h+=(off>0)?'<div class=sch-off>OFF &nbsp;'+tms(off)+'<span class=sch-d>every day</span></div>':'<div class=sch-nl>OFF &nbsp;not set</div>';"
         "d.innerHTML=h}"
-        "schedT=setTimeout(function(){if(curOut===n)schedLoad(n)},60000)}\n");
+        "}\n");
+    /* [LIMIT] PDU total 3500 W +5% = 3675 W, one outlet 1350 W +5% = 1417 W.
+       Only outlets with a saved Max count. Room for an outlet = lower of 1417 and
+       3675 minus the saved Max of the OTHER outlets. Apply is refused above it.
+       An outlet without a saved Max cannot be switched ON from this page. */
+    WEB_PUTS(pReq, "let PDU_LIM=3675,PORT_LIM=1417;"
+        "function mxOf(k){let e=document.getElementById('thr-max-'+k),v=e?parseFloat(e.value):NaN;return isNaN(v)?0:v}"
+        "function resOthers(n){let s=0;for(let k=1;k<=8;k++)if(k!==n)s+=mxOf(k);return s}"
+        "function roomFor(n){return Math.max(0,Math.min(PORT_LIM,PDU_LIM-resOthers(n)))}"
+        "function limUpd(){let s=0,k,e,o,m,rm,b=document.getElementById('lim-bar'),r;"
+        "for(k=1;k<=8;k++)s+=mxOf(k);r=PDU_LIM-s;"
+        "if(b){b.className='lim-bar'+(r<0?' bad':'');"
+        "b.textContent='PDU limit '+PDU_LIM+' W (3500 W +5%)  |  Reserved by outlet limits '+s+' W  |  '+(r<0?('Over-allocated by '+(-r)):('Remaining '+r))+' W'}"
+        "for(k=1;k<=8;k++){m=mxOf(k);rm=roomFor(k);e=document.getElementById('thr-room-'+k);"
+        "if(e)e.textContent=(m>0?('Limit set: '+m+' W. '):'No limit set - outlet cannot be switched ON. ')+'Can set up to '+rm+' W'+(rm<PORT_LIM?' (limited by PDU total)':'');"
+        "o=document.getElementById('ov-lim-'+k);if(o)o.textContent=m>0?('Limit '+m+' W'):'No limit set'}}\n");
     WEB_PUTS(pReq, "</script>\n");
 
     WEB_PUTS(pReq, "<body><div class=\"container\"><div class=\"header\">"
@@ -817,7 +846,7 @@ int32 get_pdu(struct http_request_s *pReq)
     WEB_PUTS(pReq, "<span class=\"header-item\"><button id=\"all-on-btn\" class=\"all-on\" onclick=\"allSet(1)\" disabled>All ON</button></span>"
         "<span class=\"header-item\"><button id=\"all-off-btn\" class=\"all-off\" onclick=\"if(confirm('Turn ALL outlets OFF?'))allSet(0)\" disabled>All OFF</button></span>");
     /* idle Sync button + message line (thresholds are already filled in from flash) */
-    WEB_PUTS(pReq, "</div></div>");
+    WEB_PUTS(pReq, "</div></div><div id=\"lim-bar\" class=\"lim-bar\">PDU limit 3675 W (3500 W +5%)</div>");
 
     /* [OVERVIEW] rack faceplate with 8 numbered socket faces. Each tile is grey until the
        status poll sees current on that outlet: then LED + socket turn green and the watts show. */
@@ -831,6 +860,7 @@ int32 get_pdu(struct http_request_s *pReq)
         WEB_PRINTF(pReq, "<div id=\"ov-socket-%d\" class=\"socket-icon off\" data-state=\"off\">", port);
         WEB_PUTS(pReq, "<svg viewBox=\"0 0 120 120\">" "<rect class=\"outline fill\" x=\"5\" y=\"5\" width=\"90\" height=\"90\" rx=\"15\" ry=\"15\"/>" "<rect class=\"pins\" x=\"43\" y=\"10\" width=\"14\" height=\"30\" rx=\"3\"/>" "<rect class=\"pins\" x=\"20\" y=\"58\" width=\"16\" height=\"28\" rx=\"3\"/>" "<rect class=\"pins\" x=\"64\" y=\"58\" width=\"16\" height=\"28\" rx=\"3\"/>" "</svg></div>");
         WEB_PRINTF(pReq, "<div id=\"ov-state-%d\" class=\"ov-state\">Reading...</div><div id=\"ov-w-%d\" class=\"ov-w\">-- W</div>", port, port);
+        WEB_PRINTF(pReq, "<div id=\"ov-lim-%d\" class=\"ov-lim\">&nbsp;</div>", port);
         WEB_PRINTF(pReq, "<button type=\"button\" class=\"ov-btn\" onclick=\"showOutlet(%d)\">Outlet Details</button></div>", port);
     }
     WEB_PUTS(pReq, "</div></div>\n");
@@ -862,6 +892,7 @@ int32 get_pdu(struct http_request_s *pReq)
         WEB_PRINTF(pReq, "<label><input type=\"radio\" name=\"port-%d-state\" id=\"radio-on-%d\" value=\"1\" onchange=\"radioTouch(%d)\"> <span>ON</span></label>", port, port, port);
         WEB_PRINTF(pReq, "<label><input type=\"radio\" name=\"port-%d-state\" id=\"radio-off-%d\" value=\"0\" onchange=\"radioTouch(%d)\" checked> <span>OFF</span></label>", port, port, port);
         WEB_PRINTF(pReq, "<button id=\"apply-btn-%d\" class=\"port-apply off-state\" onclick=\"applyPort(%d)\" disabled>Apply</button></div>", port, port);
+				WEB_PRINTF(pReq, "<button type=\"button\" id=\"rst-btn-%d\" class=\"name-btn\" onclick=\"rstPort(%d)\" disabled>Reset</button>", port, port);
         WEB_PRINTF(pReq, "<div id=\"relay-msg-%d\" class=\"thr-msg\"></div></div>", port);
 
         /* BLOCK 2: name (from flash) - 32 character box, small Edit + wide Save */
@@ -883,6 +914,7 @@ int32 get_pdu(struct http_request_s *pReq)
         WEB_PUTS(pReq, "></label></div>");
         WEB_PRINTF(pReq, "<div class=\"thr-btns\"><button id=\"thr-edit-%d\" class=\"thr-edit\" onclick=\"editThr(%d)\">Edit</button>", port, port);
         WEB_PRINTF(pReq, "<button id=\"thr-btn-%d\" class=\"thr-apply\" onclick=\"applyThr(%d)\" disabled>Apply &amp; Save</button></div>", port, port);
+        WEB_PRINTF(pReq, "<div id=\"thr-room-%d\" class=\"thr-room\"></div>", port);
         WEB_PRINTF(pReq, "<div id=\"thr-msg-%d\" class=\"thr-msg\"></div><span id=\"thr-flag-%d\" class=\"thr-flag\">UNSAVED</span></div>", port, port);
         /* BLOCK 4: schedule of this outlet, filled by schedLoad() when the details are opened */
         WEB_PRINTF(pReq, "<div class=\"blk\"><div class=\"blk-t\">Schedule (daily)</div><div id=\"sch-%d\" class=\"sch-body\"><div class=\"sch-nl\">Loading...</div></div></div></div>\n", port);
@@ -958,10 +990,15 @@ int32 get_pdu_names(struct http_request_s *pReq)
  */
 int32 set_pdu_name(struct http_request_s *pReq)
 {
-    char port_buf[8] = {0}, name_enc[128] = {0};
-    char name_dec[PDU_NAME_MAX_LEN + 1] = {0};
-    char old_name[PDU_NAME_MAX_LEN + 1] = {0};
+    char port_buf[8], name_enc[128];
+    char name_dec[PDU_NAME_MAX_LEN + 1];
+    char old_name[PDU_NAME_MAX_LEN + 1];
     int port = 0, i, save_ok = 0, has_name = 0, tmin = -1, tmax = -1;
+
+    memset(port_buf, 0, sizeof(port_buf));
+    memset(name_enc, 0, sizeof(name_enc));
+    memset(name_dec, 0, sizeof(name_dec));
+    memset(old_name, 0, sizeof(old_name));
 
     if(pdu_get_query_str(pReq, "port", port_buf, sizeof(port_buf)))
         port = atoi(port_buf);
@@ -1069,7 +1106,16 @@ int32 get_rtc_time(struct http_request_s *pReq)
     start_pdu_status = 0;
     start_rtc_data  = 1;
 
+    /* ADD THIS (test) */
+    if (!rtc_have)
+    {
+        uart_cmd_arm(2);
+        printf("GET_RTC\r\n");
+    }
+    /* END */
+
     WEB_BEGIN(pReq);
+    /* rest of the function stays the same */
     WEB_STATUS(pReq, HTTP_STATUS_OK);
     WEB_HEADER(pReq, "Content-Type: application/json");
     WEB_HEADER(pReq, "Cache-Control: no-cache");
@@ -1086,6 +1132,10 @@ int32 get_rtc_time(struct http_request_s *pReq)
         Get_Response_RTC[n - 1] = '\0';
         WEB_PRINTF(pReq, "%s,\"AGE\":%d}", Get_Response_RTC, (uint16)age);
         Get_Response_RTC[n - 1] = '}';          /* restore */
+    }
+		  else                                         /* ADD: debug */
+    {
+        WEB_PUTS(pReq, "{\"HAVE\":0}");
     }
     WEB_END(pReq);
     return SUCCESS;
@@ -1226,16 +1276,16 @@ int32 set_rtc_time_handler(struct http_request_s *pReq)
     if (parse_query_uint(pReq, "MO", &MO) != 0) MO = -1;
     if (parse_query_uint(pReq, "Y",  &Y)  != 0) Y  = -1;
 
-    printf("RTC set: %02d:%02d:%02d  %02d-%02d-%04d\r\n", H, M, S, D, MO, Y);
-
-    if (H  >= 0   && H  <= 23 &&
+        if (H  >= 0   && H  <= 23 &&
         M  >= 0   && M  <= 59 &&
         S  >= 0   && S  <= 59 &&
         D  >= 1   && D  <= 31 &&
         MO >= 1   && MO <= 12 &&
-        Y  >= 2000 && Y <= 2099)
+        Y  >= 2026 && Y <= 2099)
     {
-        /* TODO: rtc_set_time(H, M, S); rtc_set_date(D, MO, Y); */
+        uart_cmd_arm(2);          /* keep GET_STATUS off the UART while the line goes out */
+        rtc_cache_invalidate();   /* the stored GET_RTC line is old now; wait for a fresh one */
+        printf("RTC set: %02d:%02d:%02d  %02d-%02d-%04d\r\n", H, M, S, D, MO, Y);
         ok = 1;
     }
 
@@ -1350,7 +1400,6 @@ int32 get_pdu_thr(struct http_request_s *pReq)
 int32 set_pdu_thr(struct http_request_s *pReq)
 {
     int port = -1, mn = -1, mx = -1;
-
     if (parse_query_uint(pReq, "port", &port) != 0) port = -1;
     if (parse_query_uint(pReq, "min",  &mn)   != 0) mn   = -1;
     if (parse_query_uint(pReq, "max",  &mx)   != 0) mx   = -1;

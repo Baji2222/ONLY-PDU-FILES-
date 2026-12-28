@@ -319,7 +319,16 @@ static uint8 status_line_ok(const uint8 *s)
             i++;
         }
     }
-    if(s[i] != ']' || s[i + 1] != '}') return 0;
+        if(s[i] != ']') return 0;
+    i++;
+    if(strncmp((char *)&s[i], ",\"T\":", 5) == 0)     /* optional trip mask */
+    {
+        i += 5;
+        j = 0;
+        while(s[i] >= '0' && s[i] <= '9') { i++; j++; }
+        if(j == 0 || j > 3) return 0;
+    }
+    if(s[i] != '}') return 0;
     return 1;
 }
 
@@ -333,11 +342,17 @@ static uint8 rtc_line_ok(const uint8 *s)
     n = (uint8)strlen((char *)s);
     while(n > 0 && (s[n - 1] == '\r' || s[n - 1] == '\n')) n--;
     if(n < 20 || s[n - 1] != '}') return 0;
-    if(strstr((char *)s, "\"ON\":[") == 0) return 0;
-    if(strstr((char *)s, "\"OFF\":[") == 0) return 0;
-    return 1;
-}
 
+    /* new format: per-outlet ON / OFF arrays */
+    if(strstr((char *)s, "\"ON\":[") != 0 &&
+       strstr((char *)s, "\"OFF\":[") != 0) return 1;
+
+    /* current MCU2 format: 3 alarms, E3 is the last field */
+    if(strstr((char *)s, "\"Y\":") != 0 &&
+       strstr((char *)s, "\"E3\":") != 0) return 1;
+
+    return 0;
+}
 /* any complete JSON line: ends with '}' (CR/LF ignored) */
 static uint8 json_line_complete(const uint8 *s)
 {
