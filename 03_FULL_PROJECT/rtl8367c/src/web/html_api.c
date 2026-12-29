@@ -53,6 +53,7 @@
 #endif
 
 #include "sal/salflash.h"
+#include "pdu_log.h"
 //extern int32 set_port1(struct http_request_s *pReq);
 extern int32 set_port_handler(struct http_request_s *pReq);
 //extern int32 set_port3(struct http_request_s *pReq);
@@ -355,10 +356,9 @@ int8 default_reply_asp_send(struct http_request_s *pReq, uint8 *pPath)
         {
             return save_threshold_handler(pReq);
         }
-        /* NEW: cancel one RTC schedule (/clear_alarm?alarm=1..3) */
+        /* Cancel an RTC schedule; the handler invalidates cache after validation. */
         else if (strcmp(pReq->path, "/clear_alarm") == 0)
         {
-            rtc_cache_invalidate();   /* stored GET_RTC line is old now */
             return clear_alarm_handler(pReq);
         }
         /* NEW: /uart_hold?sec=0..30  (threshold editor: stop / release status polling) */
@@ -442,15 +442,14 @@ int8 default_reply_asp_send(struct http_request_s *pReq, uint8 *pPath)
 						return set_rtc_time_handler(pReq);
 				}
 
-				/* --- POST /set_alarm1 --- */
+                /* --- GET /set_alarm1?alarm=1..16&h=&m=&out=&act= --- */
 				/* ============================================================
- * RTC ALARM POST ENDPOINTS - 8 INDEPENDENT ALARMS
+ * RTC ALARM ENDPOINT - 16 fixed ON/OFF slots
  * ============================================================ */
 
 
 /* ============================================================
- * RTC ALARM ENDPOINTS - 8 OUTLET-BASED ALARMS
- * Select alarm index from the OUT (o) parameter.
+ * RTC ALARM ENDPOINTS - slot index is passed as alarm=1..16.
  * ============================================================ */
 
 else if (
@@ -464,24 +463,31 @@ else if (
     strcmp(pReq->path, "/set_alarm8") == 0
 )
 {
-    WEB_VAR(pReq, "out", &pValue);
+    WEB_VAR(pReq, "alarm", &pValue);
 
-    /* Validate outlet number: 1 to 8 */
-    if (pValue == NULL ||
-        pValue[0] < '1' ||
-        pValue[0] > '8' ||
-        pValue[1] != '\0')
+    /* MCU2 slot map: 1..8 = ON schedules, 9..16 = OFF schedules. */
+    if (pValue == NULL || pValue[0] < '1' || pValue[0] > '9')
     {
         return FAILED;
     }
 
-    /* Alarm number follows outlet number */
-    return set_alarm_handler(pReq, (int)(pValue[0] - '0'));
+    {
+        int alarm;
+        if (pValue[1] == '\0') alarm = pValue[0] - '0';
+        else if (pValue[0] == '1' && pValue[1] >= '0' && pValue[1] <= '6' &&
+                 pValue[2] == '\0') alarm = 10 + pValue[1] - '0';
+        else return FAILED;
+        if (alarm < 1 || alarm > 16) return FAILED;
+        return set_alarm_handler(pReq, alarm);
+    }
 }
 
 else if (strcmp(pReq->path, "/clear_alarm") == 0)
     return clear_alarm_handler(pReq);
 				
+        else if (strcmp(pReq->path, "/log") == 0)       return get_log_page(pReq);
+        else if (strcmp(pReq->path, "/get_log") == 0)   return get_log(pReq);
+        else if (strcmp(pReq->path, "/log_clear") == 0) return log_clear(pReq);
         /* port.cgi */
         else if (strcmp(pReq->path, "/port.cgi") == 0)
         {
@@ -736,8 +742,12 @@ else if (strcmp(pReq->path, "/clear_alarm") == 0)
         }
         break;
     case HTTP_METHOD_POST:
+        if (strcmp(pReq->path, "/log_clear") == 0)
+        {
+            return log_clear(pReq);
+        }
         /* trunk.cgi */
-        if (strcmp(pReq->path, "/trunk.cgi") == 0)
+        else if (strcmp(pReq->path, "/trunk.cgi") == 0)
         {
             WEB_VAR(pReq, "page", &pValue);
 

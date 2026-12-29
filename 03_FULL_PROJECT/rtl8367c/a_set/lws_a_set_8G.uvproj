@@ -1302,6 +1302,16 @@
               <FileType>1</FileType>
               <FilePath>..\src\web\web_syslogsec.c</FilePath>
             </File>
+            <File>
+              <FileName>pdu_log.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\src\web\pdu_log.h</FilePath>
+            </File>
+            <File>
+              <FileName>pdu_log.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\src\web\pdu_log.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>

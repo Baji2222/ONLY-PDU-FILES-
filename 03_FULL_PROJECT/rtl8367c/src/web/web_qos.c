@@ -532,8 +532,7 @@ int32 post_qos_pri2queueid(struct http_request_s *pReq)
  *  GET_RTC line from MCU2:
  *     {"H":..,"M":..,"S":..,"D":..,"MO":..,"Y":..,"ON":[8],"OFF":[8]}
  *     value 0 = not set / cancelled, else 1 + HH*60 + MM
- *  Each schedule has its own Cancel button:
- *     /clear_alarm?out=N&act=1 (ON) | act=0 (OFF)
+ *  Slot map: ON alarms 1..8, OFF alarms 9..16.
  * ================================================================== */
 int32 get_rtc(struct http_request_s *pReq)
 {
@@ -570,6 +569,7 @@ int32 get_rtc(struct http_request_s *pReq)
     "<tr><td>Current Time</td><td class=v id=t>--:--:--</td></tr>"
     "<tr><td>Current Date</td><td class=v id=d>--/--/----</td></tr>"
     "</table>"
+    "<div id=compat style='display:none;padding:10px;background:#fff3bf;color:#7a4d00;border-radius:6px'></div>"
     "<h2>Daily schedules (each outlet: own ON and own OFF)</h2>"
     "<table>"
     "<tr><th>Outlet</th><th>ON at</th><th class=cdc>ON in</th><th>OFF at</th><th class=cdc>OFF in</th></tr>");
@@ -587,7 +587,7 @@ int32 get_rtc(struct http_request_s *pReq)
     "</div>"
     "<script>"
     "const p2=n=>String(n).padStart(2,'0');"
-    "let have=false,bS=0,bM=0,lastOk=0,sch=[null,null],hold={};"
+    "let have=false,bS=0,bM=0,lastOk=0,sch=[null,null],hold={},legacySchedules=false,cancelBusy=false;"
     "function G(i){return document.getElementById(i)}"
     "function sodAt(ms){return (bS+Math.floor((ms-bM)/1000))%86400}"
     "function en(s,n){return !!(sch[s]&&sch[s][n-1]>0&&Date.now()>=(hold[s+'_'+n]||0))}"
@@ -602,10 +602,26 @@ int32 get_rtc(struct http_request_s *pReq)
     "}"
 
     "async function cancelSched(s,n){"
+    "  if(cancelBusy)return;"
     "  if(!confirm('Cancel Outlet '+n+' '+(s?'OFF':'ON')+' schedule?'))return;"
-    "  try{const r=await fetch('/clear_alarm?out='+n+'&act='+(s?0:1),{cache:'no-store'});if(!r.ok)throw 0}"
-    "  catch(e){alert('Cancel failed. Try again.');return}"
-    "  hold[s+'_'+n]=Date.now()+8000;drawA(s,n);updateUI();"
+    "  if(legacySchedules){alert('This controller firmware only supports 3 alarm records. Upgrade MCU2 firmware before editing the 16 outlet schedules.');return}"
+    "  const alarm=s?n+8:n;"
+    "  cancelBusy=true;"
+    "  try{"
+    "    const r=await fetch('/clear_alarm?alarm='+alarm+'&out='+n+'&act='+(s?0:1),{cache:'no-store'});"
+    "    if(!r.ok)throw Error('Controller rejected the cancel request');"
+    "    const ack=await r.json();if(ack.status!=='sent')throw Error('Cancel request was not accepted');"
+    "    let cleared=false;"
+    "    for(let k=0;k<6;k++){"
+    "      await new Promise(resolve=>setTimeout(resolve,1800));"
+    "      const q=await fetch('/get_rtc_time',{cache:'no-store'});if(!q.ok)continue;"
+    "      const j=await q.json();if(!Array.isArray(j.ON)||!Array.isArray(j.OFF)||j.ON.length!==8||j.OFF.length!==8)continue;"
+    "      sch=[j.ON,j.OFF];if(Number(sch[s][n-1])===0){cleared=true;break}"
+    "    }"
+    "    if(!cleared)throw Error('No confirmation from MCU2. Schedule is still set or the controller did not reply.');"
+    "    hold[s+'_'+n]=Date.now()+8000;drawA(s,n);updateUI();alert('Outlet '+n+' '+(s?'OFF':'ON')+' schedule cancelled.');"
+    "  }catch(e){alert(e.message||'Cancel failed. Check the MCU2 connection and retry.');fetchAll()}"
+    "  finally{cancelBusy=false}"
     "}"
 
     "function updateUI(){"
@@ -634,10 +650,13 @@ int32 get_rtc(struct http_request_s *pReq)
     "    const t0=Date.now(),r=await fetch('/get_rtc_time',{cache:'no-store'}),t1=Date.now();"
     "    if(!r.ok)throw 0;"
     "    const j=await r.json();"
-		"    if(j.E1!==undefined&&!j.ON){"
-"      j.ON=[0,0,0,0,0,0,0,0];j.OFF=[0,0,0,0,0,0,0,0];"
-"      for(let k=1;k<=3;k++)if(j['E'+k]==1)(j['S'+k]?j.ON:j.OFF)[j['O'+k]-1]=1+j['A'+k+'H']*60+j['A'+k+'M'];"
-"    }"
+    "    if(!j.ON||!j.OFF){"
+    "      if(j.E1===undefined||j.E2===undefined||j.E3===undefined)throw 0;"
+    "      legacySchedules=true;j.ON=[0,0,0,0,0,0,0,0];j.OFF=[0,0,0,0,0,0,0,0];"
+    "      for(let q=1;q<=3;q++)if(Number(j['E'+q])===1){let n=Number(j['O'+q]),s=Number(j['S'+q])?j.ON:j.OFF;"
+    "        if(n>=1&&n<=8)s[n-1]=1+Number(j['A'+q+'H'])*60+Number(j['A'+q+'M'])}"
+    "      G('compat').style.display='block';G('compat').textContent='Showing schedules from legacy MCU2 firmware (3 alarms maximum). Upgrade MCU2 firmware to support all 16 ON/OFF schedules.';"
+    "    }"
     "    if(j.H===undefined||j.S===undefined||!okArr(j.ON)||!okArr(j.OFF))throw 0;"
     "    if(j.H>23||j.M>59||j.S>59||j.D<1||j.D>31||j.MO<1||j.MO>12)throw 0;"
     "    let age=(j.AGE===undefined)?0:j.AGE;"
@@ -765,7 +784,7 @@ int32 set_rtc_alarm(struct http_request_s *pReq)
         "</select>"
         "<label>Action (ON and OFF are separate schedules)</label><select id=act onchange=\"prefill()\">"
         "<option value=1>ON</option><option value=0>OFF</option></select>"
-        "<div class=info id=info>Reading current schedules...</div>"
+        "<div class=info id=info>Reading schedules... Supports one ON and one OFF schedule per outlet (16 total).</div>"
         "<label>Hour (0-23)</label><input id=h type=number min=0 max=23 value=0>"
         "<label>Minute (0-59)</label><input id=m type=number min=0 max=59 value=0>"
         "<label>Repeat</label><input value=\"Every day\" disabled>"
@@ -775,12 +794,13 @@ int32 set_rtc_alarm(struct http_request_s *pReq)
         "</div></div><script>");
 
     WEB_PUTS(pReq,
-        "var cur=null,tries=0;"
+        "var cur=null,tries=0,legacySchedules=false;"
         "function G(i){return document.getElementById(i)}"
         "function p2(n){return (n<10?'0':'')+n}"
         "function ci(v,lo,hi){var n=parseInt(String(v).replace(/[^0-9]/g,''),10);return (isFinite(n)&&n>=lo&&n<=hi)?n:null}"
         "function slotVal(o,a){if(!cur)return 0;var r=a?cur.ON:cur.OFF;return r[o-1]||0}"
         "function setVal(o,a,v){if(!cur)return;var r=a?cur.ON:cur.OFF;r[o-1]=v}"
+        "function chooseAlarm(o,a){return a?o:o+8}"
 
         "function prefill(){"
         "var o=ci(G('out').value,1,8),a=ci(G('act').value,0,1),v,x,hh,mm,i=G('info');"
@@ -795,26 +815,33 @@ int32 set_rtc_alarm(struct http_request_s *pReq)
         "var x=new XMLHttpRequest();x.open('GET','/get_rtc_time',true);"
         "x.onreadystatechange=function(){if(x.readyState==4){var j=null;"
         "try{j=JSON.parse(x.responseText)}catch(e){}"
+        "if(j&&(!j.ON||!j.OFF)&&j.E1!==undefined&&j.E2!==undefined&&j.E3!==undefined){legacySchedules=true;j.ON=[0,0,0,0,0,0,0,0];j.OFF=[0,0,0,0,0,0,0,0];"
+        "for(var q=1;q<=3;q++)if(Number(j['E'+q])===1){var n=Number(j['O'+q]),r=Number(j['S'+q])?j.ON:j.OFF;if(n>=1&&n<=8)r[n-1]=1+Number(j['A'+q+'H'])*60+Number(j['A'+q+'M'])}"
+        "G('info').textContent='Legacy MCU2 firmware: showing up to 3 saved alarms only. Upgrade MCU2 for 16 schedules; edits are disabled.'}"
         "if(j&&j.ON&&j.OFF&&j.ON.length==8&&j.OFF.length==8){cur=j;prefill()}"
-        "else if(++tries<8)setTimeout(load,1500)}};x.send()}"
+        "else if(++tries<8)setTimeout(load,1500);else G('info').textContent='RTC data unavailable. Refresh this page or check the MCU2 UART/RTC connection.'}};x.send()}"
         "load();");
 
     WEB_PUTS(pReq,
         "function sendAlarm(){"
         "var msg=G('msg'),out=ci(G('out').value,1,8),act=ci(G('act').value,0,1),"
-        "h=ci(G('h').value,0,23),m=ci(G('m').value,0,59),pv,clash=false;"
+        "h=ci(G('h').value,0,23),m=ci(G('m').value,0,59),pv,clash=false,alarm;"
         "if(out===null||act===null||h===null||m===null){"
         "msg.textContent='Invalid input';msg.style.color='#e03131';return}"
+        "if(legacySchedules){msg.textContent='Cannot apply: MCU2 firmware supports only 3 alarms. Upgrade MCU2 firmware for 16 schedules.';msg.style.color='#e03131';return}"
+        "if(!cur){msg.textContent='RTC schedules are not loaded yet; wait and retry';msg.style.color='#e03131';return}"
+        "alarm=chooseAlarm(out,act);if(!alarm){msg.textContent='All 3 controller alarm slots are in use. Cancel one schedule before adding another.';msg.style.color='#e03131';return}"
         /* clash check: opposite action of the SAME outlet at the same minute */
         "pv=slotVal(out,act?0:1);"
         "if(pv>0&&pv-1===h*60+m){clash=true;"
         "if(!confirm('Warning: Outlet '+out+' already has an '+(act?'OFF':'ON')+' schedule at '+p2(h)+':'+p2(m)+'.\\nIf both fall in the same minute only OFF will run.\\nSave anyway?'))return}"
         "var xhr=new XMLHttpRequest();"
-        "xhr.open('GET','/set_alarm1?h='+h+'&m='+m+'&out='+out+'&act='+act,true);"
+        "xhr.open('GET','/set_alarm1?alarm='+alarm+'&h='+h+'&m='+m+'&out='+out+'&act='+act,true);"
         "xhr.onreadystatechange=function(){if(xhr.readyState==4){"
         "if(xhr.status==200){var j=null;try{j=JSON.parse(xhr.responseText)}catch(e){}"
         "if(j&&(j.status==='ok'||j.STATUS==='OK')){"
-        "setVal(out,act,1+h*60+m);prefill();"
+        "setVal(out,act,1+h*60+m);cur['E'+alarm]=1;cur['A'+alarm+'H']=h;cur['A'+alarm+'M']=m;cur['O'+alarm]=out;cur['S'+alarm]=act;"
+        "prefill();"
         "msg.textContent='Outlet '+out+' '+(act?'ON':'OFF')+' every day at '+p2(h)+':'+p2(m)+(clash?'  (same minute as the other action: OFF wins)':'');"
         "msg.style.color=clash?'#e8590c':'#0f1a2b'}"
         "else{msg.textContent='Failed';msg.style.color='#e03131'}}"
@@ -824,8 +851,10 @@ int32 set_rtc_alarm(struct http_request_s *pReq)
         "function cancelAlarm(){"
         "var msg=G('msg'),out=ci(G('out').value,1,8),act=ci(G('act').value,0,1);"
         "if(out===null||act===null)return;"
+        "if(legacySchedules){msg.textContent='Cannot cancel using 16-slot numbering: MCU2 firmware supports only 3 alarms. Upgrade MCU2 firmware.';msg.style.color='#e03131';return}"
         "if(!confirm('Cancel Outlet '+out+' '+(act?'ON':'OFF')+' schedule?'))return;"
-        "var x=new XMLHttpRequest();x.open('GET','/clear_alarm?out='+out+'&act='+act,true);"
+        "var alarm=act?out:out+8;"
+        "var x=new XMLHttpRequest();x.open('GET','/clear_alarm?alarm='+alarm+'&out='+out+'&act='+act,true);"
         "x.onreadystatechange=function(){if(x.readyState==4){"
         "if(x.status==200){setVal(out,act,0);prefill();msg.textContent='Outlet '+out+' '+(act?'ON':'OFF')+' schedule cancelled';msg.style.color='#0f1a2b'}"
         "else{msg.textContent='Error: '+x.status;msg.style.color='#e03131'}}};x.send()}"

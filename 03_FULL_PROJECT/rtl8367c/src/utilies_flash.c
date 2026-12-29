@@ -12,6 +12,7 @@
 #include "asicreg.h"
 #include "web_user.h"
 #include <web/web_api.h>
+#include "pdu_log.h"
 
 
 /* Extern Functions Declaration */
@@ -268,6 +269,8 @@ void sys_uart_cmd()
 			};
         }
     }
+
+    pdu_log_poll();
 }
 
 
@@ -491,6 +494,7 @@ void process_uart_string(void)
 			update_json_string(m_u8_uart_str);
 			uart_tx_hold = 0;
 			uart_stat_ok++;
+			pdu_log_status(m_u8_uart_str);
 			if(strstr((char *)m_u8_uart_str, "{\"V\":0.0,") != 0) uart_stat_zero++;
 		}
 		else
@@ -500,8 +504,16 @@ void process_uart_string(void)
 	}
 	else if(m_u8_uart_str[0] == '{' && m_u8_uart_str[2] == 'H')
 	{
-		if(rtc_line_ok(m_u8_uart_str)) Copy_RTC_DATA(m_u8_uart_str);
-		else                           uart_stat_bad++;
+		if(rtc_line_ok(m_u8_uart_str))
+		{
+			Copy_RTC_DATA(m_u8_uart_str);
+			pdu_log_rtc(m_u8_uart_str);
+		}
+		else uart_stat_bad++;
+	}
+	else if(strncmp((char *)m_u8_uart_str, "{\"ALARM_FIRED\"", 14) == 0)
+	{
+		pdu_log_alarm(m_u8_uart_str);
 	}
 	else if(m_u8_uart_str[0] == '{' && m_u8_uart_str[2] == 'T')
 	{

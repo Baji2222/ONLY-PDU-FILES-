@@ -23,6 +23,7 @@
 
 #include <web/web_api.h>
 #include "web_user.h"
+#include "pdu_log.h"
 #include <syslog/syslogdefs.h>
 
 uint8 Get_Response[96];    /* FIX: was [75]. Longest status line = 90 incl. NUL. XDATA is almost full (L107): do not enlarge. Copy is bounded. */
@@ -404,20 +405,18 @@ int32 save_threshold_handler(struct http_request_s *pReq)
 }
 
 /* ------------------------------------------------------------------
- *  /clear_alarm?out=1..8&act=1|0
- *  Cancels ONE daily schedule: outlet <out>, action <act>
- *  (act 1 = the ON schedule, act 0 = the OFF schedule).
- *  MCU2 command: CLEARALARM:<out><act>   e.g. CLEARALARM:31
- *  MCU2 disables only that schedule, clears its "already fired" record and
- *  any queued action, and stores the change in EEPROM. The stored time stays;
- *  only the enabled state becomes 0 (value 0 in the "ON"/"OFF" arrays of the
- *  GET_RTC line). The stored GET_RTC line is dropped so the page cannot show
- *  the old schedule again.
+ *  /clear_alarm?alarm=1..16&out=1..8&act=1|0
+ *  Alarm slots 1..8 are ON for outlets 1..8; slots 9..16 are OFF.
+ *  out and act are retained as validated log metadata.
+ *  MCU2 command: CLEARALARM:<outlet><action> (for example CLEARALARM:10
+ *  clears Outlet 1 OFF; CLEARALARM:31 clears Outlet 3 ON).
+ *  MCU2 disables that slot, clears its fired/queued state, and persists it.
+ *  The stored GET_RTC line is invalidated so the page fetches the new E field.
  *  Must stay in this file: it uses the static function thr_query_int().
  * ------------------------------------------------------------------ */
 int32 clear_alarm_handler(struct http_request_s *pReq)
 {
-    long        o = -1, a = -1;
+    long        alarm = -1, o = -1, a = -1;
     const char *path;
     const char *qs;
     uint8       ok = 0;
@@ -426,9 +425,11 @@ int32 clear_alarm_handler(struct http_request_s *pReq)
     qs   = path ? strchr(path, '?') : 0;
 
     if (qs &&
+        thr_query_int(qs + 1, "alarm", &alarm) == 0 &&
         thr_query_int(qs + 1, "out", &o) == 0 &&
         thr_query_int(qs + 1, "act", &a) == 0 &&
-        o >= 1 && o <= 8 && a >= 0 && a <= 1)
+        alarm >= 1 && alarm <= 16 && o >= 1 && o <= 8 && a >= 0 && a <= 1 &&
+        alarm == (a ? o : o + 8))
         ok = 1;
 
     WEB_BEGIN(pReq);
@@ -447,12 +448,15 @@ int32 clear_alarm_handler(struct http_request_s *pReq)
     {
         uart_cmd_arm(2);                      /* keep GET_STATUS off the UART */
         rtc_cache_invalidate();               /* old schedule data must not be shown */
+        /* MCU2 HandleClearAlarm expects outlet and action digits, not slot ID. */
         printf("CLEARALARM:%d%d\r\n", (int)o, (int)a);
-        WEB_PRINTF(pReq, "{\"status\":\"sent\",\"out\":%d,\"act\":%d}", (int)o, (int)a);
+        pdu_log_add(LOG_SCHED_CANCEL, (uint8)o, (uint16)alarm);
+        WEB_PRINTF(pReq, "{\"status\":\"sent\",\"alarm\":%d,\"out\":%d,\"act\":%d}",
+               (int)alarm, (int)o, (int)a);
     }
     else
     {
-        WEB_PUTS(pReq, "{\"error\":\"need out=1..8 and act=0|1\"}");
+        WEB_PUTS(pReq, "{\"error\":\"alarm slot must match outlet/action (ON=outlet, OFF=outlet+8)\"}");
     }
 
     WEB_END(pReq);

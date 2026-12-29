@@ -28,6 +28,7 @@
 
 #include <web/web_api.h>
 #include "web_ip.h"
+#include "pdu_log.h"
 #include "web_util.h"   
 #include <lib/lib_time.h>
 #if 1
@@ -381,7 +382,10 @@ static uint8 pdu_thr_store(int port, int mn, int mx)
        cm == (uint16)mn && cx == (uint16)mx)
         return 1;
 
-    return (sal_flash_pdu_thr_set((uint8)port, (uint16)mn, (uint16)mx) == SAL_ERR_SUCCESS) ? 1 : 0;
+    if(sal_flash_pdu_thr_set((uint8)port, (uint16)mn, (uint16)mx) != SAL_ERR_SUCCESS)
+        return 0;
+    pdu_log_add(LOG_THRESHOLD, (uint8)port, (uint16)mx);
+    return 1;
 }
 
 
@@ -941,6 +945,7 @@ int32 set_all_on_handler(struct http_request_s *pReq)
 {
     uart_cmd_arm(1);
     printf("ALL_ON\r\n");
+    pdu_log_add(LOG_ALL_ON, 0, 0);
     WEB_BEGIN(pReq);
     WEB_STATUS(pReq, HTTP_STATUS_OK);
     WEB_HEADER(pReq, "Content-Type: application/json");
@@ -954,6 +959,7 @@ int32 set_all_off_handler(struct http_request_s *pReq)
 {
     uart_cmd_arm(1);
     printf("ALL_OFF\r\n");
+    pdu_log_add(LOG_ALL_OFF, 0, 0);
     WEB_BEGIN(pReq);
     WEB_STATUS(pReq, HTTP_STATUS_OK);
     WEB_HEADER(pReq, "Content-Type: application/json");
@@ -1031,7 +1037,10 @@ int32 set_pdu_name(struct http_request_s *pReq)
                 pdu_names[port - 1][i] = name_dec[i];
 
             if(sal_flash_pdu_names_set((uint8 far *)pdu_names) == SAL_ERR_SUCCESS)
+            {
                 save_ok = 1;
+                pdu_log_add(LOG_NAME, (uint8)port, 0);
+            }
             else
             {
                 for(i = 0; i <= PDU_NAME_MAX_LEN; i++)
@@ -1286,6 +1295,9 @@ int32 set_rtc_time_handler(struct http_request_s *pReq)
         uart_cmd_arm(2);          /* keep GET_STATUS off the UART while the line goes out */
         rtc_cache_invalidate();   /* the stored GET_RTC line is old now; wait for a fresh one */
         printf("RTC set: %02d:%02d:%02d  %02d-%02d-%04d\r\n", H, M, S, D, MO, Y);
+        pdu_log_clock_set((uint16)Y, (uint8)MO, (uint8)D,
+                  (uint8)H, (uint8)M, (uint8)S);
+        pdu_log_add(LOG_TIME_SET, 0, 0);
         ok = 1;
     }
 
@@ -1317,17 +1329,17 @@ int32 set_alarm_handler(struct http_request_s *pReq, int alarm_idx)
     if (parse_query_uint(pReq, "act", &ACT) != 0) ACT = -1;
 
     /* Validate ranges */
-    if (alarm_idx >= 1 && alarm_idx <= 8 &&
+    if (alarm_idx >= 1 && alarm_idx <= 16 &&
         H   >= 0 && H   <= 23 &&
         M   >= 0 && M   <= 59 &&
         OUT >= 1 && OUT <= 8  &&
-        ACT >= 0 && ACT <= 1)
+        ACT >= 0 && ACT <= 1 &&
+        alarm_idx == (ACT ? OUT : OUT + 8))
     {
-        /* TODO: rtc_set_alarm(alarm_idx, H, M, OUT, ACT); */
-        
-			uart_cmd_arm(2);   /* keep GET_STATUS off the UART while this line goes out */
-			rtc_cache_invalidate();   /* old schedule data must not be shown any more */
-			printf("A:%d H:%02d M:%02d O:%d S:%d\r\n",alarm_idx,H,M,OUT,ACT);
+        uart_cmd_arm(2);   /* keep GET_STATUS off the UART while this line goes out */
+        rtc_cache_invalidate();   /* old schedule data must not be shown any more */
+        printf("A:%d H:%02d M:%02d O:%d S:%d\r\n", alarm_idx, H, M, OUT, ACT);
+        pdu_log_add(LOG_SCHED_SET, (uint8)OUT, (uint16)alarm_idx);
         ok = 1;
     }
     else
